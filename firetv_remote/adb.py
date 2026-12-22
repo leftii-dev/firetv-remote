@@ -1,7 +1,13 @@
 """ADB connection to a Fire TV.
 
 One long-lived `adb shell` process carries key presses and text, so a button
-press is a line written to a pipe instead of a new process. A watchdog thread
+press is a line written to a pipe instead of a new process.
+
+Remote keys are written as raw Linux input events straight into the TV's
+virtual keyboard device (/dev/input/eventN named "amzkeyboard"), using the
+shell's built-in `print`. That takes ~30 ms per key, versus ~1 s for
+`input keyevent`, which starts a Java process on the TV for every call. If
+that device isn't present or writable, keys fall back to `input keyevent`. A watchdog thread
 keeps the connection alive, reconnects, and reports a status with a
 human-readable explanation when something is wrong.
 """
@@ -9,8 +15,10 @@ human-readable explanation when something is wrong.
 import ipaddress
 import os
 import queue
+import re
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -26,6 +34,49 @@ KEYS = {
     "sleep": 223, "wakeup": 224, "power": 26,
     "del": 67, "enter": 66,
 }
+
+# Linux input event codes (see amzkeyboard.kl on the TV) for raw injection
+RAW_KEYS = {
+    "up": 103, "down": 108, "left": 105, "right": 106, "ok": 353,
+    "back": 158, "home": 172, "menu": 139,
+    "playpause": 164, "rewind": 168, "fastforward": 208,
+    "volup": 115, "voldown": 114, "mute": 113,
+    "sleep": 142, "wakeup": 143, "power": 116,
+    "del": 14, "enter": 28,
+}
+RAW_DEVICE_NAMES = ("amzkeyboard",)
+
+
+def raw_key_bytes(codes, size=16):
+    """Press+release events for each code. 16-byte events for 32-bit
+    userspace (most Fire TVs), 24-byte for 64-bit."""
+    fmt = "<IIHHi" if size == 16 else "<QQHHi"
+    out = b""
+    for c in codes:
+        for value in (1, 0):
+            out += struct.pack(fmt, 0, 0, 1, c, value) + struct.pack(fmt, 0, 0, 0, 0, 0)
+    return out
+
+
+def raw_key_command(device, codes, size=16):
+    esc = "".join(f"\\x{b:02x}" for b in raw_key_bytes(codes, size))
+    return f"print -n '{esc}' > {device}"
+
+
+def parse_input_devices(getevent_p):
+    """Map device name -> path from `getevent -p` output."""
+    devs, path = {}, None
+    for line in getevent_p.splitlines():
+        m = re.match(r"add device \d+: (\S+)", line.strip())
+        if m:
+            path = m.group(1)
+            continue
+        m = re.match(r'name:\s+"(.*)"', line.strip())
+        if m and path:
+            devs[m.group(1)] = path
+            path = None
+    return devs
+
 
 # Status values
 DISCONNECTED = "disconnected"
@@ -82,6 +133,9 @@ class FireTV:
         self._kick = threading.Event()
         self._stop = threading.Event()
         self._last_wake_check = 0.0
+        self.raw_device = None   # e.g. /dev/input/event4, found on connect
+        self.raw_size = 16
+        self._raw_checked = False
 
     # ---- public API -------------------------------------------------------
 
@@ -108,15 +162,19 @@ class FireTV:
         self.reconnect()
 
     def reconnect(self):
+        """Re-check the connection and screen state now."""
+        self._last_wake_check = 0.0
         self._kick.set()
 
     def key(self, name_or_code):
-        code = KEYS.get(name_or_code, name_or_code)
-        self._keys.put(f"input keyevent {int(code)}")
+        """Queue a remote key: a name from KEYS, or an Android key code."""
+        if name_or_code not in KEYS:
+            int(name_or_code)  # validate
+        self._keys.put(("key", name_or_code))
 
     def text(self, text):
         if text:
-            self._keys.put(f"input text {text_arg(text)}")
+            self._keys.put(("cmd", f"input text {text_arg(text)}"))
 
     def shell(self, cmd, timeout=15):
         """Run a one-off command that needs its output. Returns (rc, output)."""
@@ -125,7 +183,7 @@ class FireTV:
         return self._adb("-s", self.serial, "shell", cmd, timeout=timeout)
 
     def wake(self):
-        self._keys.put(f"input keyevent {KEYS['wakeup']}")
+        self.key("wakeup")
 
     # ---- internals --------------------------------------------------------
 
@@ -250,31 +308,21 @@ class FireTV:
                 return False
 
     def _key_worker(self):
-        """Send queued commands. Consecutive key events are merged into one
-        `input keyevent a b c` call, because each `input` call costs ~0.3 s
-        on the TV; this keeps rapid presses from piling up lag."""
+        """Send queued keys and commands in order. Keys that arrive together
+        are merged into one write (raw events) or one `input keyevent a b c`
+        call, so fast repeated presses don't pile up lag."""
         while not self._stop.is_set():
             try:
-                cmd = self._keys.get(timeout=0.5)
+                item = self._keys.get(timeout=0.5)
             except queue.Empty:
                 continue
-            batch = [cmd]
+            batch = [item]
             while True:
                 try:
                     batch.append(self._keys.get_nowait())
                 except queue.Empty:
                     break
-            lines, codes = [], []
-            for c in batch:
-                if c.startswith("input keyevent "):
-                    codes.append(c.split()[-1])
-                else:
-                    if codes:
-                        lines.append("input keyevent " + " ".join(codes)); codes = []
-                    lines.append(c)
-            if codes:
-                lines.append("input keyevent " + " ".join(codes))
-            for line in lines:
+            for line in self._lines_for(batch):
                 if not self.status.ok:
                     break  # drop presses while disconnected
                 while not self._marks.empty():
@@ -288,6 +336,46 @@ class FireTV:
                 except queue.Empty:
                     pass
 
+    def _lines_for(self, batch):
+        lines, run = [], []
+
+        def flush():
+            if not run:
+                return
+            if self.raw_device and all(k in RAW_KEYS for k in run):
+                lines.append(raw_key_command(self.raw_device,
+                                             [RAW_KEYS[k] for k in run], self.raw_size))
+            else:
+                lines.append("input keyevent " + " ".join(str(KEYS.get(k, k)) for k in run))
+            run.clear()
+
+        for kind, val in batch:
+            if kind == "key":
+                if run and ((val in RAW_KEYS) != (run[-1] in RAW_KEYS)):
+                    flush()
+                run.append(val)
+            else:
+                flush()
+                lines.append(val)
+        flush()
+        return lines
+
+    def _detect_raw(self):
+        """Find a writable virtual keyboard for fast raw key injection."""
+        self._raw_checked = True
+        self.raw_device = None
+        rc, out = self.shell("getevent -p 2>/dev/null; echo; "
+                             "od -An -tx1 -j4 -N1 /system/bin/sh", timeout=8)
+        if rc != 0:
+            return
+        devs = parse_input_devices(out)
+        for name in RAW_DEVICE_NAMES:
+            path = devs.get(name)
+            if path and self.shell(f"test -w {path}", timeout=5)[0] == 0:
+                self.raw_device = path
+                break
+        self.raw_size = 24 if out.strip().endswith("02") else 16
+
     def _check_awake(self):
         rc, out = self.shell("dumpsys power | grep -m1 mWakefulness=", timeout=6)
         if rc != 0:
@@ -297,9 +385,12 @@ class FireTV:
     def _watchdog(self):
         backoff = 1
         while not self._stop.is_set():
+            fresh = not (self._shell and self._shell.poll() is None)
             ok = self._connect() and self._open_shell()
             if ok:
                 backoff = 1
+                if fresh or not self._raw_checked:
+                    self._detect_raw()
                 now = time.monotonic()
                 if now - self._last_wake_check > 10 or not self.status.ok:
                     self._last_wake_check = now

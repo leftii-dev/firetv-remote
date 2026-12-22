@@ -12,10 +12,12 @@ CASES = [
     ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", "youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"),
     ("https://youtu.be/dQw4w9WgXcQ", "youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
     ("https://www.youtube.com/shorts/abcdefghijk", "youtube", "https://www.youtube.com/watch?v=abcdefghijk"),
-    ("https://www.primevideo.com/detail/0KRGHGZCHKS920ZQGY5LBRF7MA/", "prime", "https://watch.amazon.com/detail?gti=0KRGHGZCHKS920ZQGY5LBRF7MA"),
-    ("https://www.amazon.com/gp/video/detail/B08WJMBJ1C/ref=x", "prime", "https://watch.amazon.com/detail?asin=B08WJMBJ1C"),
+    ("https://www.primevideo.com/detail/Dog-Man/0IVKG6FMNDM8ABXTP3CTGADD9B/", "prime", "https://www.primevideo.com/detail/0IVKG6FMNDM8ABXTP3CTGADD9B"),
+    ("https://www.amazon.com/gp/video/detail/B08WJMBJ1C/ref=x", "prime", "https://www.primevideo.com/detail/B08WJMBJ1C"),
+    ("https://www.primevideo.com/detail?gti=amzn1.dv.gti.3eda7519-c1dc-4886-b8e4-43aafe1ade5f", "prime", "https://watch.amazon.com/detail?gti=amzn1.dv.gti.3eda7519-c1dc-4886-b8e4-43aafe1ade5f"),
+    ("https://www.disneyplus.com/browse/entity-fa6973b9-e7cf-49fb-81a2-d4908e4bf694", "disney", "https://www.disneyplus.com/browse/entity-fa6973b9-e7cf-49fb-81a2-d4908e4bf694"),
     ("https://www.hulu.com/series/abbott-elementary-2a1b", "hulu", "https://www.hulu.com/series/abbott-elementary-2a1b"),
-    ("https://www.disneyplus.com/browse/entity-123", "disney", "https://www.disneyplus.com/browse/entity-123"),
+    ("https://www.disneyplus.com/series/bluey/1xy9TAOQ0M3r", "disney", "https://www.disneyplus.com/series/bluey/1xy9TAOQ0M3r"),
     ("https://www.max.com/shows/the-last-of-us/abc", "max", "https://play.max.com/shows/the-last-of-us/abc"),
     ("https://www.paramountplus.com/shows/star-trek/", "paramount", "https://www.paramountplus.com/shows/star-trek/"),
     ("https://tubitv.com/movies/123/foo", "tubi", "https://tubitv.com/movies/123/foo"),
@@ -46,6 +48,20 @@ class Links(unittest.TestCase):
                               "-d 'https://www.netflix.com/watch/80057281' -e source '30'")
 
 
+class Resolve(unittest.TestCase):
+    def test_prime_page(self):
+        from firetv_remote.links import prime_title_id
+        page = ('"gti":"amzn1.dv.gti.11111111-1111-1111-1111-111111111111" ' * 5 +
+                '"pageTitleId":"amzn1.dv.gti.3eda7519-c1dc-4886-b8e4-43aafe1ade5f"')
+        self.assertEqual(prime_title_id(page), "amzn1.dv.gti.3eda7519-c1dc-4886-b8e4-43aafe1ade5f")
+        self.assertIsNone(prime_title_id("nothing here"))
+
+    def test_needs_lookup(self):
+        self.assertEqual(detect("https://www.primevideo.com/detail/0IVKG6FMNDM8ABXTP3CTGADD9B").resolve, "prime")
+        self.assertEqual(detect("https://www.disneyplus.com/series/bluey/1xy9TAOQ0M3r").resolve, "disney")
+        self.assertEqual(detect("https://www.disneyplus.com/browse/entity-fa6973b9-e7cf-49fb-81a2-d4908e4bf694").resolve, "")
+
+
 class Misc(unittest.TestCase):
     def test_text_arg(self):
         self.assertEqual(text_arg("hi there"), "'hi%sthere'")
@@ -58,6 +74,8 @@ class Misc(unittest.TestCase):
     def test_parse(self):
         out = "2 activities found:\n  Activity #0:\n    priority=0 x\n    a.b/.Main\n  Activity #1:\n    c.d/c.d.X\n"
         self.assertEqual(parse_activities(out), ["a.b/.Main", "c.d/c.d.X"])
+
+
 
 
 if __name__ == "__main__":
