@@ -85,19 +85,41 @@ firetv-remote send "https://www.netflix.com/title/80057281"
 
 ### Which deep links work
 
-Tested on a Fire TV running Fire OS 7. App versions change, so results may differ on yours.
+Tested on a Fire TV running Fire OS 7 (Android 9) in December 2026. Streaming
+apps update often, so results may differ on yours.
 
 | Service | Link formats | Result |
 |---|---|---|
 | Netflix | `netflix.com/title/<id>`, `/watch/<id>`, `/browse?jbv=<id>` | ✅ opens the title |
-| YouTube | `youtube.com/watch?v=`, `youtu.be/`, `/shorts/` | (pending) |
-| Prime Video | `primevideo.com/detail/<id>`, `amazon.com/gp/video/detail/<id>` | (pending) |
-| Hulu | `hulu.com/series/…`, `/movie/…`, `/watch/…` | (pending) |
-| Disney+ | `disneyplus.com/…` | (pending) |
-| Max | `max.com/…`, `play.max.com/…` | (pending) |
-| Paramount+ | `paramountplus.com/shows/…`, `/movies/…` | (pending) |
-| Tubi, Pluto TV, Plex | site URLs | (pending) |
-| Peacock | — | ❌ app accepts no links; it just opens the app |
+| YouTube | `youtube.com/watch?v=`, `youtu.be/`, `/shorts/`, `/live/` | ✅ plays the video (start times `&t=` are ignored by the TV app) |
+| Prime Video | `primevideo.com/detail/<id>`, `amazon.com/gp/video/detail/<id>` | ✅ opens the title page¹ |
+| Disney+ | `disneyplus.com/browse/entity-<id>`, older `/series/…` and `/movies/…` links | ✅ opens the title page² |
+| Paramount+ | `paramountplus.com/shows/…` | ❌ shows the profile picker, then closes, so the app just opens Paramount+ |
+| Hulu | `hulu.com/series/…`, `/watch/…` | ❌ the Hulu app shows an error, so the app just opens Hulu |
+| Peacock | `peacocktv.com/…` | ❌ the app accepts no links, so the app just opens Peacock |
+| Max, Tubi, Pluto TV, Plex, Spotify | site URLs | ❔ not tested yet (sent as the app's own web links) |
+
+¹ The Prime Video TV app ignores the ID in website URLs. It needs Amazon's
+internal `amzn1.dv.gti.…` ID, so the app fetches the public title page and
+reads that ID from it, which takes about a second. Titles your profile can't
+play (for example, mature titles on a kids profile) still open, but show "unavailable".
+
+² The Disney+ TV app only understands `/browse/entity-…` links. Older
+`/series/…` and `/movies/…` links are resolved through disneyplus.com's own
+redirect. If Disney+ wasn't running, it asks "Who's watching?" first and then
+opens the title.
+
+The **Send to TV** tab shows each service's status next to its name.
+
+## How the remote stays fast
+
+`adb shell input keyevent` starts a Java process on the TV for every key,
+which takes about 1 second on Fire TV hardware. Instead, the app keeps one
+`adb shell` open and writes raw Linux input events into the TV's virtual
+keyboard device (`amzkeyboard`) with the shell's built-in `print`. That takes
+about 30 ms per key. Keys pressed while one is in flight are batched. If that
+device isn't available on your model, the app falls back to `input keyevent`
+automatically.
 
 ## Troubleshooting
 

@@ -40,7 +40,9 @@ SERVICES = {s.key: s for s in [
     Service("prime", "Prime Video", ["com.amazon.firebat", "com.amazon.avod"], "verified",
             "Opens the title's page. The app looks up Amazon's internal title ID from the "
             "public Prime Video page first, which takes a second or two."),
-    Service("hulu", "Hulu", ["com.hulu.plus"]),
+    Service("hulu", "Hulu", ["com.hulu.plus"], "launch",
+            "Hulu shows an error for links on this TV, so links just open the app. "
+            "Hulu titles also play inside Disney+."),
     Service("disney", "Disney+", ["com.disney.disneyplus"], "verified",
             "Opens the title's page (after “Who's watching?” if the app wasn't running)."),
     Service("max", "Max", ["com.hbo.hbonow"]),
