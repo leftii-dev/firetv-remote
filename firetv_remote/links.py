@@ -35,8 +35,9 @@ class Service:
 
 SERVICES = {s.key: s for s in [
     Service("netflix", "Netflix", ["com.netflix.ninja"], "verified"),
-    Service("youtube", "YouTube", ["com.amazon.firetv.youtube", "com.google.android.youtube.tv"],
-            "verified", "Starts playing the video. Start times (&t=) are ignored by the TV app."),
+    Service("youtube", "YouTube",
+            ["org.smarttube.stable", "com.amazon.firetv.youtube", "com.google.android.youtube.tv"],
+            "verified", "Plays the video, in SmartTube (no ads) when it's installed."),
     Service("prime", "Prime Video", ["com.amazon.firebat", "com.amazon.avod"], "verified",
             "Opens the title's page. The app looks up Amazon's internal title ID from the "
             "public Prime Video page first, which takes a second or two."),
@@ -242,6 +243,10 @@ def send(tv, raw, installed=None):
     if not t:
         return False, "That link isn't from a supported service."
     pkgs = t.service.packages
+    if installed is None and len(pkgs) > 1:
+        rc, out = tv.shell("pm list packages", timeout=15)
+        if rc == 0:
+            installed = {l.split(":", 1)[1].strip() for l in out.splitlines() if ":" in l}
     if installed is not None:
         pkgs = [p for p in pkgs if p in installed]
         if not pkgs:
@@ -263,6 +268,8 @@ def send(tv, raw, installed=None):
             return True, f"{t.service.name} didn't accept the link; opened the app instead."
         return False, f"{t.service.name}: {out.splitlines()[-1] if out else 'failed'}"
     msg = f"Sent to {t.service.name}: {t.label}"
+    if pkg == "org.smarttube.stable":
+        msg = f"Sent to SmartTube: {t.label}"
     if t.service.status == "home":
         msg += " (this app usually only opens to its home screen)"
     elif t.service.status == "launch":

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 # Streaming apps, in the order they should appear at the top of the list.
 STREAMING = [
     ("com.netflix.ninja", "Netflix"),
+    ("org.smarttube.stable", "SmartTube (YouTube, no ads)"),
     ("com.amazon.firetv.youtube", "YouTube"),
     ("com.amazon.firebat", "Prime Video"),
     ("com.amazon.avod", "Prime Video"),

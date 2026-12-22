@@ -12,6 +12,7 @@ ADB on your home Wi-Fi:
 - **Connection handling**: one persistent ADB shell (no new process per key
   press), auto-reconnect, a status light, and plain-language messages when the
   TV is asleep, unreachable, refusing ADB or waiting for you to allow this computer.
+- **Ad-free YouTube**: optional SmartTube install with a self-updater.
 - **Terminal too**: `firetv-remote send <url>`, `firetv-remote key home`, `firetv-remote type "text"`.
 
 ## Requirements
@@ -120,6 +121,42 @@ keyboard device (`amzkeyboard`) with the shell's built-in `print`. That takes
 about 30 ms per key. Keys pressed while one is in flight are batched. If that
 device isn't available on your model, the app falls back to `input keyevent`
 automatically.
+
+## Ad-free YouTube (SmartTube, optional)
+
+[SmartTube](https://github.com/yuliskov/SmartTube) is an open-source YouTube
+app for Android TV that blocks ads and can skip sponsor segments
+(SponsorBlock). Using it is against YouTube's terms of service, so that choice
+is yours. Install it on the TV:
+
+```
+firetv-remote smarttube update
+```
+
+Google changes YouTube often, and SmartTube usually ships a fix within days.
+To keep it current, turn on the auto-updater: a systemd **user** timer (no
+sudo) that checks GitHub at 4 AM and 4 PM, catching up when the laptop wakes:
+
+```
+firetv-remote smarttube auto-update-on
+```
+
+```
+firetv-remote smarttube status
+```
+
+The updater:
+- downloads only stable releases from the official GitHub repo and checks each
+  file against the SHA-256 checksum GitHub publishes for it;
+- relies on Android refusing an update signed by a different key, so a
+  tampered APK can't replace the real app;
+- never updates while SmartTube is on screen, and retries at the next check instead;
+- installs by copying the APK to the TV and running `pm install`, because a
+  streamed `adb install` can hang on Fire OS. An update takes about 3 minutes.
+
+Once SmartTube is installed, YouTube links sent from the laptop open in it.
+SmartTube doesn't use YouTube Kids' filtering, so check its settings if
+young kids use it unsupervised.
 
 ## Troubleshooting
 

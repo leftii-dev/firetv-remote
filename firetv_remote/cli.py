@@ -30,6 +30,30 @@ def _direct_tv(cfg):
     return tv
 
 
+def _smarttube_timer(on):
+    import os
+    import subprocess
+    from . import smarttube
+    exe = os.path.realpath(sys.argv[0]) if sys.argv[0].endswith("firetv-remote") \
+        else os.path.expanduser("~/.local/bin/firetv-remote")
+    unit = smarttube.enable_auto_update(exe) if on else None
+    if not on:
+        subprocess.run(["systemctl", "--user", "disable", "--now",
+                        f"{smarttube.UNIT}.timer"], capture_output=True)
+        smarttube.disable_auto_update()
+    subprocess.run(["systemctl", "--user", "daemon-reload"])
+    if on:
+        r = subprocess.run(["systemctl", "--user", "enable", "--now", f"{unit}.timer"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print(r.stderr.strip(), file=sys.stderr); return 1
+        print("Auto-update on: checks at 4 AM and 4 PM (or when the laptop wakes, if it missed one).\n"
+              f"Log: journalctl --user -u {unit}.service")
+    else:
+        print("Auto-update off.")
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="firetv-remote",
                                 description="Control a Fire TV over ADB.")
@@ -41,6 +65,9 @@ def main(argv=None):
     t = sub.add_parser("type", help="type text into the focused field on the TV")
     t.add_argument("text")
     sub.add_parser("detect", help="show which service a link belongs to").add_argument("url")
+    st = sub.add_parser("smarttube", help="install/update SmartTube (ad-free YouTube)")
+    st.add_argument("action", choices=["status", "update", "auto-update-on", "auto-update-off"])
+    st.add_argument("--force", action="store_true", help="reinstall / update even if SmartTube is on screen")
     args = p.parse_args(argv)
 
     from . import config
@@ -68,9 +95,27 @@ def main(argv=None):
         ok, msg = links.send(tv, args.url)
         print(msg); return 0 if ok else 1
 
+    if args.cmd == "smarttube" and args.action.startswith("auto-update"):
+        return _smarttube_timer(args.action == "auto-update-on")
+
     tv = _direct_tv(cfg)
     if not tv.status.ok:
         print(tv.status.message or "not connected", file=sys.stderr); return 1
+    if args.cmd == "smarttube":
+        from . import smarttube
+        try:
+            if args.action == "status":
+                have = smarttube.installed_version(tv)
+                latest = smarttube.latest_release(smarttube.tv_abi(tv))["version"]
+                print(f"installed: {have or 'no'}\nlatest stable: {latest}\n"
+                      f"auto-update: {'on' if smarttube.auto_update_status() else 'off'}")
+            else:
+                print(smarttube.update(tv, force=args.force))
+            return 0
+        except Exception as e:  # noqa: BLE001
+            print(f"SmartTube: {e}", file=sys.stderr); return 1
+        finally:
+            tv.stop()
     if args.cmd == "key":
         from .adb import KEYS
         bad = [n for n in args.names if n not in KEYS and not n.isdigit()]
