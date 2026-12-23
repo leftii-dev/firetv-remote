@@ -14,6 +14,7 @@ DEFAULTS = {
     "server_port": 8765, # localhost port for the bookmarklet / CLI
     "token": "",         # random secret so other web pages can't drive your TV
     "adb_path": "",      # optional explicit path to adb
+    "mac": "",           # TV's MAC address, learned automatically, for Wake-on-LAN
     "history": [],       # recently sent links
 }
 

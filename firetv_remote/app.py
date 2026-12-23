@@ -76,7 +76,9 @@ class Window(Adw.ApplicationWindow):
         self.buttons = {}
 
         self.tv = adb.FireTV(self.cfg["host"], self.cfg["port"], self.cfg["adb_path"],
-                             on_status=lambda s: GLib.idle_add(self._on_status, s))
+                             on_status=lambda s: GLib.idle_add(self._on_status, s),
+                             mac=self.cfg.get("mac", ""),
+                             on_mac=lambda m: GLib.idle_add(self._save_mac, m))
 
         self.toasts = Adw.ToastOverlay()
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -154,7 +156,19 @@ class Window(Adw.ApplicationWindow):
         self.buttons[name] = b
         return b
 
+    def _save_mac(self, mac):
+        self.cfg["mac"] = mac
+        config.save(self.cfg)
+        return False
+
     def press(self, name):
+        if name in ("power", "wakeup") and self.tv.status.state in (
+                adb.UNREACHABLE, adb.DISCONNECTED, adb.CONNECTING):
+            if self.tv.power_on():
+                self.toast("Waking the TV…")
+            else:
+                self.toast(self.tv.status.message or "Not connected to the TV")
+            return
         if not self.tv.status.ok:
             self.toast(self.tv.status.message or "Not connected to the TV")
             return

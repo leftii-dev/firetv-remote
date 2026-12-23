@@ -80,3 +80,25 @@ class Misc(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WakeOnLanTests(unittest.TestCase):
+    def test_packet(self):
+        from firetv_remote.adb import wol_packet
+        p = wol_packet("02:00:00:aa:bb:cc")
+        self.assertEqual(len(p), 102)
+        self.assertEqual(p[:6], b"\xff" * 6)
+        self.assertEqual(p[6:12], bytes.fromhex("020000aabbcc"))
+        with self.assertRaises(ValueError):
+            wol_packet("02:00")
+
+    def test_arp_lookup(self):
+        import tempfile
+        from firetv_remote.adb import arp_mac
+        with tempfile.NamedTemporaryFile("w", delete=False) as f:
+            f.write("IP address       HW type     Flags       HW address            Mask     Device\n"
+                    "10.0.0.5         0x1         0x2         02:00:00:AA:BB:CC     *        wlan0\n"
+                    "10.0.0.6         0x1         0x0         00:00:00:00:00:00     *        wlan0\n")
+        self.assertEqual(arp_mac("10.0.0.5", f.name), "02:00:00:aa:bb:cc")
+        self.assertEqual(arp_mac("10.0.0.6", f.name), "")
+        self.assertEqual(arp_mac("10.0.0.7", f.name), "")

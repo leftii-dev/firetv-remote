@@ -20,8 +20,13 @@ def _post(cfg, url):
 
 
 def _direct_tv(cfg):
-    from . import adb
-    tv = adb.FireTV(cfg["host"], cfg["port"], cfg["adb_path"])
+    from . import adb, config
+
+    def save_mac(m):
+        cfg["mac"] = m
+        config.save(cfg)
+    tv = adb.FireTV(cfg["host"], cfg["port"], cfg["adb_path"],
+                    mac=cfg.get("mac", ""), on_mac=save_mac)
     tv.start()
     for _ in range(60):
         if tv.status.ok or tv.status.state not in (adb.DISCONNECTED, adb.CONNECTING):
@@ -54,6 +59,27 @@ def _smarttube_timer(on):
     return 0
 
 
+def _wake(cfg):
+    from . import adb
+    tv = _direct_tv(cfg)
+    try:
+        if not tv.status.ok and not tv.power_on():
+            print("The TV is unreachable and its MAC address isn't known yet. Wake it "
+                  "with the remote once while this computer is connected, and "
+                  "next time this will work.", file=sys.stderr)
+            return 1
+        if tv.status.ok:
+            tv.key("wakeup")
+        for _ in range(120):  # up to ~30 s
+            if tv.status.state == adb.CONNECTED:
+                print("TV is on."); time.sleep(0.5); return 0
+            time.sleep(0.25)
+        print(tv.status.message or "The TV didn't wake up.", file=sys.stderr)
+        return 1
+    finally:
+        tv.stop()
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="firetv-remote",
                                 description="Control a Fire TV over ADB.")
@@ -64,6 +90,7 @@ def main(argv=None):
     k.add_argument("names", nargs="+")
     t = sub.add_parser("type", help="type text into the focused field on the TV")
     t.add_argument("text")
+    sub.add_parser("wake", help="turn the TV on, even from deep sleep (Wake-on-LAN)")
     sub.add_parser("detect", help="show which service a link belongs to").add_argument("url")
     st = sub.add_parser("smarttube", help="install/update SmartTube (ad-free YouTube)")
     st.add_argument("action", choices=["status", "update", "auto-update-on", "auto-update-off"])
@@ -94,6 +121,9 @@ def main(argv=None):
         tv = _direct_tv(cfg)
         ok, msg = links.send(tv, args.url)
         print(msg); return 0 if ok else 1
+
+    if args.cmd == "wake":
+        return _wake(cfg)
 
     if args.cmd == "smarttube" and args.action.startswith("auto-update"):
         return _smarttube_timer(args.action == "auto-update-on")

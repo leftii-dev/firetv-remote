@@ -12,8 +12,11 @@ ADB on your home Wi-Fi:
 - **Connection handling**: one persistent ADB shell (no new process per key
   press), auto-reconnect, a status light, and plain-language messages when the
   TV is asleep, unreachable, refusing ADB or waiting for you to allow this computer.
+- **Wakes from deep sleep**: after a long sleep the TV turns its Wi-Fi off and ADB
+  can't reach it. Power then sends a Wake-on-LAN packet (the TV's MAC address is
+  learned automatically the first time you connect) and turns the screen on.
 - **Ad-free YouTube**: optional SmartTube install with a self-updater.
-- **Terminal too**: `firetv-remote send <url>`, `firetv-remote key home`, `firetv-remote type "text"`.
+- **Terminal too**: `firetv-remote send <url>`, `firetv-remote key home`, `firetv-remote type "text"`, `firetv-remote wake`.
 
 ## Requirements
 
@@ -162,8 +165,9 @@ young kids use it unsupervised.
 
 - **Red light, "Allow on TV"**: the TV is showing the authorization dialog (wake it
   if the screen is off). Accept it with *Always allow*.
-- **"Can't reach …"**: the TV is off, in deep sleep, on another network, or its IP
-  changed. Click **Find TV** to scan your network. Reserving the TV's IP in your
+- **"Can't reach …"**: the TV is in deep sleep, on another network, or its IP
+  changed. Press **Power** first (Wake-on-LAN); if that doesn't help, click
+  **Find TV** to scan your network. Reserving the TV's IP in your
   router (a DHCP reservation) stops it from changing.
 - **"refused ADB"**: ADB debugging is off, or the TV is still booting.
 - **Yellow light, "TV asleep"**: connected but the screen is off. Power or any key wakes it.

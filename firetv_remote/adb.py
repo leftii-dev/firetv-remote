@@ -121,8 +121,11 @@ def text_arg(text):
 
 
 class FireTV:
-    def __init__(self, host, port=5555, adb_path="", on_status=None):
+    def __init__(self, host, port=5555, adb_path="", on_status=None, mac="", on_mac=None):
         self.host, self.port = host, int(port)
+        self.mac = mac            # learned from the laptop's ARP table, for Wake-on-LAN
+        self.on_mac = on_mac or (lambda m: None)
+        self._wake_pending = 0.0  # monotonic deadline: send WAKEUP once ADB is back
         self.adb = find_adb(adb_path)
         self.on_status = on_status or (lambda s: None)
         self.status = Status(DISCONNECTED)
@@ -185,6 +188,31 @@ class FireTV:
     def wake(self):
         self.key("wakeup")
 
+    def power_on(self):
+        """Wake the TV even from deep sleep, when its Wi-Fi is off and ADB can't
+        reach it. Sends a Wake-on-LAN packet, then presses WAKEUP once ADB is
+        back. Returns False if we don't know the TV's MAC address yet."""
+        if self.status.ok:
+            self.key("wakeup")
+            return True
+        if not self.mac:
+            return False
+        send_wol(self.mac, self.host)
+        self._wake_pending = time.monotonic() + 45
+        self._set(Status(CONNECTING, "Waking the TV…"))
+        threading.Thread(target=self._wol_retry, daemon=True).start()
+        self.reconnect()
+        return True
+
+    def _wol_retry(self):
+        # Packets can be dropped by Wi-Fi power saving; resend for a little while.
+        for _ in range(5):
+            time.sleep(3)
+            if self.status.ok or not self._wake_pending:
+                return
+            send_wol(self.mac, self.host)
+            self.reconnect()
+
     # ---- internals --------------------------------------------------------
 
     def _set(self, status):
@@ -220,8 +248,8 @@ class FireTV:
         if "authenticate" in o or "unauthorized" in o:
             return self._unauthorized()
         return Status(UNREACHABLE,
-            f"Can't reach {self.host}. The TV may be off or in deep sleep, or its "
-            "IP address changed (use “Find TV” to scan your network).")
+            f"Can't reach {self.host}. The TV may be in deep sleep (press Power "
+            "to wake it), or its IP address changed (use “Find TV”).")
 
     def _unauthorized(self):
         return Status(UNAUTHORIZED,
@@ -376,6 +404,12 @@ class FireTV:
                 break
         self.raw_size = 24 if out.strip().endswith("02") else 16
 
+    def _learn_mac(self):
+        mac = arp_mac(self.host)
+        if mac and mac != self.mac:
+            self.mac = mac
+            self.on_mac(mac)
+
     def _check_awake(self):
         rc, out = self.shell("dumpsys power | grep -m1 mWakefulness=", timeout=6)
         if rc != 0:
@@ -391,6 +425,12 @@ class FireTV:
                 backoff = 1
                 if fresh or not self._raw_checked:
                     self._detect_raw()
+                    self._learn_mac()
+                if self._wake_pending:
+                    if time.monotonic() < self._wake_pending:
+                        self.key("wakeup")
+                        self._last_wake_check = 0.0
+                    self._wake_pending = 0.0
                 now = time.monotonic()
                 if now - self._last_wake_check > 10 or not self.status.ok:
                     self._last_wake_check = now
@@ -410,6 +450,51 @@ class FireTV:
                 backoff = min(backoff * 2, 20)
             self._kick.wait(wait)
             self._kick.clear()
+
+
+# ---- Wake-on-LAN -------------------------------------------------------------
+
+MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
+
+
+def arp_mac(ip, arp_file="/proc/net/arp"):
+    """The MAC address the laptop has cached for `ip`, or ""."""
+    try:
+        lines = open(arp_file).read().splitlines()[1:]
+    except OSError:
+        return ""
+    for line in lines:
+        f = line.split()
+        if len(f) >= 4 and f[0] == ip and f[3] != "00:00:00:00:00:00" and MAC_RE.match(f[3]):
+            return f[3].lower()
+    return ""
+
+
+def wol_packet(mac):
+    raw = bytes.fromhex(re.sub(r"[:-]", "", mac))
+    if len(raw) != 6:
+        raise ValueError(f"bad MAC address: {mac}")
+    return b"\xff" * 6 + raw * 16
+
+
+def send_wol(mac, ip=""):
+    """Send a magic packet to the LAN broadcast, the /24 broadcast and the TV's
+    last IP (some routers drop one or the other)."""
+    pkt = wol_packet(mac)
+    targets = ["255.255.255.255"]
+    if ip:
+        try:
+            targets += [str(ipaddress.ip_network(f"{ip}/24", strict=False).broadcast_address), ip]
+        except ValueError:
+            pass
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for t in targets:
+            for port in (9, 7):
+                try:
+                    s.sendto(pkt, (t, port))
+                except OSError:
+                    pass
 
 
 # ---- network scan for "IP changed" ------------------------------------------
